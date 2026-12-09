@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// macOS: builds `prism-helper` (the root network service) and puts it where
-// Tauri expects external binaries: src-tauri/binaries/prism-helper-<triple>.
+// macOS, Linux: builds `prism-helper` (the root network service) and puts it
+// where Tauri expects external binaries: src-tauri/binaries/prism-helper-<triple>.
 // Windows: checks that wintun.dll is in src-tauri/resources (the tunnel runs
 // inside the app there, so no helper is needed).
 // Android: nothing to do (the tunnel runs in the app on its VpnService).
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, chmodSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,7 +30,8 @@ if (triple.includes("windows")) {
 const args = ["build", "-p", "prism-helper", "--target", triple];
 if (release) args.push("--release");
 execFileSync("cargo", args, { cwd: root, stdio: "inherit" });
-const built = join(root, "target", triple, release ? "release" : "debug", "prism-helper");
+const targetDir = process.env.CARGO_TARGET_DIR ? resolve(root, process.env.CARGO_TARGET_DIR) : join(root, "target");
+const built = join(targetDir, triple, release ? "release" : "debug", "prism-helper");
 mkdirSync(join(root, "src-tauri", "binaries"), { recursive: true });
 const dest = join(root, "src-tauri", "binaries", `prism-helper-${triple}`);
 copyFileSync(built, dest);

@@ -19,7 +19,7 @@
   <img src="docs/screenshot-android-dark.png" width="240" alt="Prism на Android — тёмная тема">
 </p>
 
-Prism — простое приложение для macOS, Windows и Android, которое подключается к любому серверу WireGuard там, где WireGuard блокируют. Добавьте конфиг, нажмите на шар — и всё.
+Prism — простое приложение для macOS, Windows, Linux и Android, которое подключается к любому серверу WireGuard там, где WireGuard блокируют. Добавьте конфиг, нажмите на шар — и всё.
 
 ## Как пользоваться
 
@@ -27,13 +27,15 @@ Prism — простое приложение для macOS, Windows и Android, 
 2. Добавьте конфиг WireGuard, полученный от вашего VPN-сервиса или со своего сервера.
 3. Нажмите на шар.
 
-При первом подключении на macOS Prism один раз попросит пароль администратора, чтобы настроить сеть. На Android он попросит разрешение на VPN, а затем — работу в фоне без ограничений батареи, чтобы соединение не обрывалось во сне.
+При первом подключении на macOS и Linux Prism один раз попросит пароль администратора, чтобы настроить сеть. На Android он попросит разрешение на VPN, а затем — работу в фоне без ограничений батареи, чтобы соединение не обрывалось во сне.
 
 На Android APK ставится вручную: откройте скачанный файл и разрешите установку из этого источника.
 
+На Arch Linux: `sudo pacman -U prism-vpn-*.pkg.tar.zst`, или соберите пакет сами: `cd packaging/arch && makepkg -si`.
+
 ## Скачать
 
-Последняя версия для macOS, Windows и Android — на странице [Releases](https://github.com/vlppz/prism/releases/latest).
+Последняя версия для macOS, Windows, Arch Linux и Android — на странице [Releases](https://github.com/vlppz/prism/releases/latest).
 
 ## Возможности
 
@@ -50,4 +52,5 @@ Prism — простое приложение для macOS, Windows и Android, 
 
 - macOS 11 или новее (Apple Silicon и Intel)
 - Windows 10 или 11 (64-бит)
+- Arch Linux (x86_64); для значка в трее в GNOME нужно расширение AppIndicator
 - Android 7.0 или новее (умная маршрутизация — с Android 13)

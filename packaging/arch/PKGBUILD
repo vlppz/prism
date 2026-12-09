@@ -1,0 +1,60 @@
+# Arch Linux package for Prism, built from this source tree.
+#
+#   cd packaging/arch && makepkg -si
+#
+# (CI builds it the same way in an archlinux container; see release.yml.)
+
+pkgname=prism-vpn
+pkgver=0.1.6
+pkgrel=1
+pkgdesc="One-button WireGuard that gets past DPI"
+arch=('x86_64' 'aarch64')
+url="https://github.com/vlppz/prism"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'polkit' 'iproute2' 'systemd' 'hicolor-icon-theme')
+makedepends=('cargo' 'nodejs' 'pnpm')
+install=prism.install
+# Rust brings its own LTO; makepkg's would only break the link
+options=('!lto' '!debug')
+source=()
+
+_root() {
+  realpath "$startdir/../.."
+}
+
+pkgver() {
+  sed -n 's/^  "version": "\(.*\)",$/\1/p' "$(_root)/src-tauri/tauri.conf.json"
+}
+
+prepare() {
+  cd "$(_root)"
+  pnpm --dir ui install --frozen-lockfile
+}
+
+build() {
+  cd "$(_root)"
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$srcdir/target}"
+  # builds prism-helper first (beforeBuildCommand), then the UI and the app
+  pnpm --dir ui tauri build --no-bundle
+}
+
+check() {
+  cd "$(_root)"
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$srcdir/target}"
+  cargo test --release -p prism-engine -p prism-helper
+}
+
+package() {
+  local root target
+  root="$(_root)"
+  target="${CARGO_TARGET_DIR:-$srcdir/target}/release"
+  install -Dm755 "$target/prism" "$pkgdir/usr/bin/prism"
+  install -Dm755 "$target/prism-helper" "$pkgdir/usr/bin/prism-helper"
+  install -Dm644 "$startdir/app.prism.vpn.desktop" "$pkgdir/usr/share/applications/app.prism.vpn.desktop"
+  install -Dm644 "$startdir/app.prism.vpn.policy" "$pkgdir/usr/share/polkit-1/actions/app.prism.vpn.policy"
+  install -Dm644 "$root/src-tauri/icons/32x32.png" "$pkgdir/usr/share/icons/hicolor/32x32/apps/prism.png"
+  install -Dm644 "$root/src-tauri/icons/64x64.png" "$pkgdir/usr/share/icons/hicolor/64x64/apps/prism.png"
+  install -Dm644 "$root/src-tauri/icons/128x128.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/prism.png"
+  install -Dm644 "$root/src-tauri/icons/128x128@2x.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/prism.png"
+  install -Dm644 "$root/src-tauri/icons/icon.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/prism.png"
+}

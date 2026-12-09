@@ -19,7 +19,7 @@
   <img src="docs/screenshot-android-dark.png" width="240" alt="Prism on Android, dark theme">
 </p>
 
-Prism is a simple app for macOS, Windows and Android that connects to any WireGuard server, even where WireGuard is blocked. Add a config, press the orb, and you're done.
+Prism is a simple app for macOS, Windows, Linux and Android that connects to any WireGuard server, even where WireGuard is blocked. Add a config, press the orb, and you're done.
 
 ## How to use
 
@@ -27,13 +27,15 @@ Prism is a simple app for macOS, Windows and Android that connects to any WireGu
 2. Add a WireGuard config from your VPN service or your own server.
 3. Press the orb.
 
-On first connect, macOS asks for your administrator password once so Prism can set up networking. Android asks for VPN permission, then to run in the background without battery limits so the connection survives the phone sleeping.
+On first connect, macOS and Linux ask for your administrator password once so Prism can set up networking. Android asks for VPN permission, then to run in the background without battery limits so the connection survives the phone sleeping.
 
 On Android the APK is installed by hand: open the downloaded file and allow installs from that source.
 
+On Arch Linux: `sudo pacman -U prism-vpn-*.pkg.tar.zst`, or build the package yourself: `cd packaging/arch && makepkg -si`.
+
 ## Download
 
-The latest version for macOS, Windows and Android is on the [Releases](https://github.com/vlppz/prism/releases/latest) page.
+The latest version for macOS, Windows, Arch Linux and Android is on the [Releases](https://github.com/vlppz/prism/releases/latest) page.
 
 ## Features
 
@@ -50,4 +52,5 @@ The latest version for macOS, Windows and Android is on the [Releases](https://g
 
 - macOS 11 or later (Apple Silicon and Intel)
 - Windows 10 or 11 (64-bit)
+- Arch Linux (x86_64); the tray icon on GNOME needs the AppIndicator extension
 - Android 7.0 or later (smart routing needs Android 13)

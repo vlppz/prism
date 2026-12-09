@@ -53,7 +53,7 @@ export interface Api {
   status(): Promise<Status>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  platform(): Promise<"macos" | "windows" | "android" | "other">;
+  platform(): Promise<"macos" | "windows" | "linux" | "android" | "other">;
   /** Android: clipboard text, read natively (no page prompt). */
   pasteText(): Promise<string>;
   /** Android: a config opened with Prism from another app, once. */

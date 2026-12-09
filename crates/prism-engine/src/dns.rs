@@ -94,7 +94,7 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod imp {
     use std::net::IpAddr;
     use std::path::Path;
@@ -113,4 +113,99 @@ pub fn apply(state: &Path, servers: &[IpAddr]) {
 /// previous session died before restoring.
 pub fn restore(state: &Path) {
     imp::restore(state)
+}
+
+/// Linux. With systemd-resolved behind /etc/resolv.conf, the servers go on
+/// the tunnel interface with the catch-all `~.` domain, so every lookup uses
+/// them; they vanish with the interface. Otherwise /etc/resolv.conf becomes a
+/// link to a file of ours while connected (NetworkManager and friends leave a
+/// foreign link alone) and is put back afterwards; a backup in the state
+/// directory repairs it after a crash.
+#[cfg(target_os = "linux")]
+mod imp {
+    use std::net::IpAddr;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    use crate::net::linux::TUN;
+
+    const RESOLV: &str = "/etc/resolv.conf";
+
+    /// What /etc/resolv.conf was: a link's target, or the file's contents.
+    fn backup_link(state: &Path) -> PathBuf {
+        state.join("resolv.conf.link")
+    }
+    fn backup_file(state: &Path) -> PathBuf {
+        state.join("resolv.conf.backup")
+    }
+    fn ours(state: &Path) -> PathBuf {
+        state.join("resolv.conf")
+    }
+
+    fn resolvectl(args: &[&str]) -> bool {
+        Command::new("resolvectl").args(args).output().map(|o| o.status.success()).unwrap_or(false)
+    }
+
+    fn uses_resolved() -> bool {
+        let link = std::fs::read_link(RESOLV).map(|t| t.to_string_lossy().contains("systemd/resolve")).unwrap_or(false);
+        let stub = std::fs::read_to_string(RESOLV).map(|t| t.contains("127.0.0.53")).unwrap_or(false);
+        (link || stub) && resolvectl(&["status", TUN])
+    }
+
+    pub fn apply(state: &Path, servers: &[IpAddr]) {
+        if uses_resolved() {
+            let mut args = vec!["dns".to_string(), TUN.to_string()];
+            args.extend(servers.iter().map(IpAddr::to_string));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            if resolvectl(&args) {
+                resolvectl(&["domain", TUN, "~."]);
+                resolvectl(&["default-route", TUN, "yes"]);
+                resolvectl(&["flush-caches"]);
+                return;
+            }
+        }
+        let _ = std::fs::create_dir_all(state);
+        if !backup_link(state).exists() && !backup_file(state).exists() {
+            let saved = match std::fs::read_link(RESOLV) {
+                Ok(target) => std::fs::write(backup_link(state), target.to_string_lossy().as_bytes()),
+                Err(_) => match std::fs::read(RESOLV) {
+                    Ok(data) => std::fs::write(backup_file(state), data),
+                    Err(_) => Ok(()), // there was none
+                },
+            };
+            if saved.is_err() {
+                return; // never replace what can't be put back
+            }
+        }
+        let mut text = String::from("# Prism: the VPN's DNS while connected (put back on disconnect)\n");
+        for s in servers {
+            text.push_str(&format!("nameserver {s}\n"));
+        }
+        if std::fs::write(ours(state), text).is_err() {
+            return;
+        }
+        let tmp = Path::new("/etc/.resolv.conf.prism");
+        let _ = std::fs::remove_file(tmp);
+        if std::os::unix::fs::symlink(ours(state), tmp).is_ok() {
+            let _ = std::fs::rename(tmp, RESOLV);
+        }
+    }
+
+    pub fn restore(state: &Path) {
+        let tmp = Path::new("/etc/.resolv.conf.prism");
+        let _ = std::fs::remove_file(tmp);
+        if let Ok(target) = std::fs::read_to_string(backup_link(state)) {
+            if std::os::unix::fs::symlink(target.trim_end_matches('\n'), tmp).is_ok() && std::fs::rename(tmp, RESOLV).is_ok() {
+                let _ = std::fs::remove_file(backup_link(state));
+            }
+        } else if let Ok(data) = std::fs::read(backup_file(state)) {
+            if std::fs::write(tmp, data).is_ok() && std::fs::rename(tmp, RESOLV).is_ok() {
+                let _ = std::fs::remove_file(backup_file(state));
+            }
+        } else if std::fs::read_link(RESOLV).is_ok_and(|t| t == ours(state)) {
+            // no backup: there was no resolv.conf before us
+            let _ = std::fs::remove_file(RESOLV);
+        }
+        let _ = std::fs::remove_file(ours(state));
+    }
 }

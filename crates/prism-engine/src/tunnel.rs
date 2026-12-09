@@ -192,7 +192,7 @@ fn create_tun(cfg: &WgConfig, opts: &Options) -> Result<AsyncDevice> {
             b = b.wintun_file(p.clone());
         }
     }
-    let _ = opts;
+    b = os_tun(b, opts);
     let dev = b.build_async()?;
     #[cfg(windows)]
     {
@@ -762,4 +762,17 @@ fn dead_if_quiet(hist: &VecDeque<(u64, u64)>, tx: u64) -> bool {
 #[inline(always)]
 fn dead_if_quiet(_hist: &VecDeque<(u64, u64)>, _tx: u64) -> bool {
     true
+}
+
+/// Linux: a fixed interface name, so DNS can be pointed at it. (Hooks like
+/// this sit at the end of the file: lines above stay put for the macOS build.)
+#[cfg(target_os = "linux")]
+fn os_tun(b: DeviceBuilder, _opts: &Options) -> DeviceBuilder {
+    b.name(net::linux::TUN)
+}
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[inline(always)]
+fn os_tun(b: DeviceBuilder, opts: &Options) -> DeviceBuilder {
+    let _ = opts;
+    b
 }

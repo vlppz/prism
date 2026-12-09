@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Prism
+GenericName=VPN
+Comment=One-button WireGuard that gets past DPI
+Exec=prism
+Icon=prism
+Terminal=false
+Categories=Network;
+Keywords=vpn;wireguard;
+StartupWMClass=prism

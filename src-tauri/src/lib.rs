@@ -135,6 +135,8 @@ fn open_github() {
     let _ = std::process::Command::new("open").arg(GITHUB).spawn();
     #[cfg(windows)]
     let _ = std::process::Command::new("explorer").arg(GITHUB).spawn();
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(GITHUB).spawn();
     #[cfg(target_os = "android")]
     android::open_url(GITHUB);
 }
@@ -371,13 +373,16 @@ fn platform() -> &'static str {
         "windows"
     } else if cfg!(target_os = "android") {
         "android"
+    } else if cfg!(target_os = "linux") {
+        "linux"
     } else {
         "other"
     }
 }
 
 // Tray icon: a small triangle, outlined when off and filled when connected.
-// macOS uses black template images (the menu bar tints them); Windows white.
+// macOS uses black template images (the menu bar tints them); Windows and
+// Linux white.
 #[cfg(target_os = "macos")]
 const TRAY_OFF: &[u8] = include_bytes!("../icons/tray-mac-off.png");
 #[cfg(target_os = "macos")]
@@ -541,6 +546,8 @@ fn background(theme: tauri::Theme) -> tauri::window::Color {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    linux_webview_env();
     let builder = tauri::Builder::default();
     // The app menu exists only on macOS (on Windows it would draw a menu bar).
     #[cfg(target_os = "macos")]
@@ -584,7 +591,14 @@ pub fn run() {
             android_link::start(app.handle().clone(), app.path().app_data_dir()?);
             #[cfg(desktop)]
             {
-                setup_tray(app.handle())?;
+                // Linux trays need libayatana-appindicator; without it Prism
+                // still runs (launching it again brings the window back).
+                if let Err(e) = setup_tray(app.handle()) {
+                    if !cfg!(target_os = "linux") {
+                        return Err(e.into());
+                    }
+                    eprintln!("no tray icon: {e}");
+                }
                 if let Some(w) = app.get_webview_window("main") {
                     apply_theme(&w, &app.state::<AppState>().store.index().theme);
                 }
@@ -637,4 +651,16 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+/// WebKitGTK's DMA-BUF renderer leaves the window blank on NVIDIA's
+/// proprietary driver; fall back to the older path there (unless the user
+/// already chose).
+#[cfg(target_os = "linux")]
+fn linux_webview_env() {
+    const VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    if std::env::var_os(VAR).is_none() && std::path::Path::new("/proc/driver/nvidia").exists() {
+        // first thing in main, before any other thread exists
+        std::env::set_var(VAR, "1");
+    }
 }

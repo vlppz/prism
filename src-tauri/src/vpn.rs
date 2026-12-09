@@ -1,6 +1,6 @@
-//! Runs the tunnel: through the root launchd daemon on macOS, in-process on
-//! Windows (the app itself runs elevated there). Android runs it in its VPN
-//! service instead (android_core.rs).
+//! Runs the tunnel: through the root daemon on macOS (launchd) and Linux
+//! (systemd), in-process on Windows (the app itself runs elevated there).
+//! Android runs it in its VPN service instead (android_core.rs).
 
 use std::time::Duration;
 
@@ -38,13 +38,13 @@ impl Session {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod imp {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
     use anyhow::{anyhow, bail, Context, Result};
-    use prism_engine::proto::{AppMsg, HelperMsg, DAEMON_DIR, DAEMON_SOCKET};
+    use prism_engine::proto::{AppMsg, HelperMsg, DAEMON_DIR, DAEMON_LOG, DAEMON_SOCKET};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
     use tokio::process::Command;
@@ -80,10 +80,12 @@ mod imp {
         UnixStream::connect(DAEMON_SOCKET).await.is_ok()
     }
 
+    #[cfg(target_os = "macos")]
     fn sh_quote(s: &str) -> String {
         format!("'{}'", s.replace('\'', r"'\''"))
     }
 
+    #[cfg(target_os = "macos")]
     fn describe_auth_failure(code: Option<i32>, stderr: &str) -> String {
         let stderr = stderr.trim();
         if stderr.contains("-128") || stderr.contains("User canceled") {
@@ -93,6 +95,42 @@ mod imp {
         } else {
             format!("couldn't get administrator rights: {stderr}")
         }
+    }
+
+    /// pkexec: 126 = the dialog was dismissed, 127 = not authorized (or no
+    /// polkit agent is running to ask).
+    #[cfg(target_os = "linux")]
+    fn describe_auth_failure(code: Option<i32>, stderr: &str) -> String {
+        let stderr = stderr.trim();
+        if code == Some(126) {
+            "Prism needs your password once to set up its network service".into()
+        } else if stderr.contains("No authentication agent") || stderr.contains("No session for cookie") {
+            "couldn't ask for your password: no polkit authentication agent is running".into()
+        } else if stderr.is_empty() {
+            format!("couldn't get administrator rights (exit code {code:?})")
+        } else {
+            format!("couldn't get administrator rights: {stderr}")
+        }
+    }
+
+    /// The command that installs the daemon as root, after asking for the password.
+    #[cfg(target_os = "macos")]
+    fn elevated(helper: &Path, uid: u32) -> Command {
+        let shell = format!("{} install --uid {uid}", sh_quote(&helper.to_string_lossy()));
+        let script = format!(
+            "do shell script \"{}\" with prompt \"Prism needs to install its network service once. After that it connects without asking for your password.\" with administrator privileges",
+            shell.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        let mut c = Command::new("/usr/bin/osascript");
+        c.arg("-e").arg(script);
+        c
+    }
+
+    #[cfg(target_os = "linux")]
+    fn elevated(helper: &Path, uid: u32) -> Command {
+        let mut c = Command::new("pkexec");
+        c.arg(helper).arg("install").arg("--uid").arg(uid.to_string());
+        c
     }
 
     /// Installs or updates the daemon: the only time a password is asked.
@@ -105,12 +143,7 @@ mod imp {
         }
         // SAFETY: plain syscall.
         let uid = unsafe { libc::getuid() };
-        let shell = format!("{} install --uid {uid}", sh_quote(&helper.to_string_lossy()));
-        let script = format!(
-            "do shell script \"{}\" with prompt \"Prism needs to install its network service once. After that it connects without asking for your password.\" with administrator privileges",
-            shell.replace('\\', "\\\\").replace('"', "\\\"")
-        );
-        let out = tokio::time::timeout(AUTH_TIMEOUT, Command::new("/usr/bin/osascript").arg("-e").arg(script).output())
+        let out = tokio::time::timeout(AUTH_TIMEOUT, elevated(&helper, uid).output())
             .await
             .map_err(|_| anyhow!("timed out waiting for administrator approval"))??;
         if !out.status.success() {
@@ -122,7 +155,7 @@ mod imp {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        bail!("Prism's network service isn't responding. Details are in /Library/Logs/prism-helper.log")
+        bail!("Prism's network service isn't responding. Details: {DAEMON_LOG}")
     }
 
     pub async fn start(config: String, no_junk: bool, smart: bool, updates: mpsc::UnboundedSender<Update>) -> Result<Session> {
@@ -221,7 +254,7 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod imp {
     use anyhow::{bail, Result};
     use tokio::sync::mpsc;
@@ -229,6 +262,6 @@ mod imp {
     use super::{Session, Update};
 
     pub async fn start(_config: String, _no_junk: bool, _smart: bool, _updates: mpsc::UnboundedSender<Update>) -> Result<Session> {
-        bail!("Prism supports macOS and Windows")
+        bail!("Prism supports macOS, Windows and Linux")
     }
 }

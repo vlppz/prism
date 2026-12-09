@@ -125,15 +125,18 @@ button:focus {
 .win-only {
   display: none !important;
 }
-.os-windows .win-only {
+.os-windows .win-only,
+.os-linux .win-only {
   display: grid !important;
 }
-.os-windows .titlebar {
+.os-windows .titlebar,
+.os-linux .titlebar {
   justify-content: flex-start;
   padding-left: 16px;
 }
-/* frameless on Windows: a hairline defines the window's edge */
-.os-windows::after {
+/* frameless on Windows and Linux: a hairline defines the window's edge */
+.os-windows::after,
+.os-linux::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -1687,7 +1690,9 @@ button.kv:focus-visible {
   background-image: radial-gradient(rgba(20, 20, 50, 0.13) 0.7px, transparent 1.1px);
 }
 .light.os-windows::after,
-.light .os-windows::after {
+.light .os-windows::after,
+.light.os-linux::after,
+.light .os-linux::after {
   border-color: rgba(0, 0, 0, 0.1);
 }
 .light .winbtn:hover {

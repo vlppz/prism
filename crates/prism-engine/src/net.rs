@@ -92,7 +92,7 @@ pub fn physical_interface() -> Result<Phys> {
     }
     #[cfg(not(any(target_os = "macos", windows, target_os = "android")))]
     {
-        bail!("unsupported platform")
+        linux::physical_interface()
     }
 }
 
@@ -110,7 +110,7 @@ pub fn network_epoch() -> u64 {
 
 /// Fails if another full-tunnel VPN already owns the internet route: its
 /// routes would fight ours.
-/// (Only macOS can tell; on Windows the newest default route simply wins.)
+/// (macOS and Linux can tell; on Windows the newest default route simply wins.)
 pub fn check_no_other_vpn() -> Result<()> {
     #[cfg(target_os = "macos")]
     {
@@ -121,7 +121,7 @@ pub fn check_no_other_vpn() -> Result<()> {
             }
         }
     }
-    Ok(())
+    os_check_no_other_vpn()
 }
 
 /// Creates the UDP socket for the WireGuard link, bound to `phys` and
@@ -171,8 +171,8 @@ fn bind_to_interface(sock: &socket2::Socket, v4: bool, index: u32) -> Result<()>
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (sock, v4, index);
-        Ok(())
+        // Linux: SO_BINDTOIFINDEX; Android: nothing (sockets follow the default network)
+        os_bind(sock, v4, index)
     }
 }
 
@@ -221,7 +221,7 @@ impl HostRoute {
                 ],
             )?;
         }
-        let _ = ip_s;
+        os_host_route_add(&ip_s, ip, phys)?;
         Ok(r)
     }
 
@@ -249,7 +249,7 @@ impl HostRoute {
                 ],
             );
         }
-        let _ = (ip_s, &self.phys);
+        os_host_route_del(&ip_s, self.ip, &self.phys);
     }
 
     pub fn remove(self) {
@@ -334,8 +334,8 @@ impl Routes {
         }
         #[cfg(not(any(target_os = "macos", windows, target_os = "android")))]
         {
-            let _ = cidr;
-            bail!("unsupported platform")
+            let dev = self.tun_name.as_str();
+            linux::ip_route(c.addr.is_ipv4(), &["replace", &cidr, "dev", dev])
         }
     }
 
@@ -363,7 +363,7 @@ impl Routes {
                     ],
                 );
             }
-            let _ = cidr;
+            os_route_del(&cidr, c.addr.is_ipv4(), &self.tun_name);
         }
         let _ = (&self.tun_name, self.tun_index);
     }
@@ -601,7 +601,7 @@ mod sys {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 mod sys {
     use std::net::Ipv4Addr;
 
@@ -641,5 +641,302 @@ mod tests {
         assert_eq!(s, ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]);
         let r = expand_routes(&[Cidr::parse("10.0.0.0/8").unwrap()]);
         assert_eq!(r[0].to_string(), "10.0.0.0/8");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-OS hooks called from the code above. They live at the end of the file
+// so that adding a platform moves no line (and so no panic location) of the
+// macOS build, whose root helper must stay byte-identical between releases
+// that don't touch it: there the hooks are empty and inline away.
+
+#[cfg(target_os = "linux")]
+fn os_check_no_other_vpn() -> Result<()> {
+    linux::check_no_other_vpn()
+}
+#[cfg(not(target_os = "linux"))]
+#[inline(always)]
+fn os_check_no_other_vpn() -> Result<()> {
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn os_bind(sock: &socket2::Socket, v4: bool, index: u32) -> Result<()> {
+    let idx = std::num::NonZeroU32::new(index).context("interface index 0")?;
+    if v4 {
+        sock.bind_device_by_index_v4(Some(idx))?;
+    } else {
+        sock.bind_device_by_index_v6(Some(idx))?;
+    }
+    Ok(())
+}
+#[cfg(target_os = "android")]
+fn os_bind(_: &socket2::Socket, _: bool, _: u32) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn host_dst(ip_s: &str, ip: IpAddr) -> String {
+    format!("{ip_s}/{}", if ip.is_ipv4() { 32 } else { 128 })
+}
+
+#[cfg(target_os = "linux")]
+fn os_host_route_add(ip_s: &str, ip: IpAddr, phys: &Phys) -> Result<()> {
+    let dst = host_dst(ip_s, ip);
+    match phys.gateway.filter(|g| g.is_ipv4() == ip.is_ipv4()) {
+        Some(gw) => linux::ip_route(ip.is_ipv4(), &["replace", &dst, "via", &gw.to_string(), "dev", &phys.name]),
+        None => linux::ip_route(ip.is_ipv4(), &["replace", &dst, "dev", &phys.name]),
+    }
+}
+#[cfg(not(target_os = "linux"))]
+#[inline(always)]
+fn os_host_route_add(_: &str, _: IpAddr, _: &Phys) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn os_host_route_del(ip_s: &str, ip: IpAddr, phys: &Phys) {
+    let _ = linux::ip_route(ip.is_ipv4(), &["del", &host_dst(ip_s, ip), "dev", &phys.name]);
+}
+#[cfg(not(target_os = "linux"))]
+#[inline(always)]
+fn os_host_route_del(_: &str, _: IpAddr, _: &Phys) {}
+
+#[cfg(target_os = "linux")]
+fn os_route_del(cidr: &str, v4: bool, dev: &str) {
+    let _ = linux::ip_route(v4, &["del", cidr, "dev", dev]);
+}
+#[cfg(not(target_os = "linux"))]
+#[inline(always)]
+fn os_route_del(_: &str, _: bool, _: &str) {}
+
+/// Linux: routes go through iproute2 (`ip`), the many smart-routing ones
+/// through rtnetlink directly (see `sys`).
+#[cfg(target_os = "linux")]
+pub mod linux {
+    use super::*;
+
+    /// Name of the tunnel interface (DNS is set on it by name).
+    pub const TUN: &str = "prism0";
+
+    pub(crate) fn ip_route(v4: bool, args: &[&str]) -> Result<()> {
+        let mut a = vec![if v4 { "-4" } else { "-6" }, "route"];
+        a.extend_from_slice(args);
+        run("ip", &a).map(drop)
+    }
+
+    /// The value after `key` in a line of `ip route` output.
+    fn field<'a>(words: &[&'a str], key: &str) -> Option<&'a str> {
+        words.iter().position(|w| *w == key).and_then(|i| words.get(i + 1)).copied()
+    }
+
+    /// The default route with the lowest metric (IPv4 preferred).
+    pub(crate) fn physical_interface() -> Result<Phys> {
+        let mut best: Option<(u32, String, Option<IpAddr>)> = None;
+        for fam in ["-4", "-6"] {
+            let out = run("ip", &[fam, "route", "show", "default"]).unwrap_or_default();
+            for line in out.lines() {
+                let w: Vec<&str> = line.split_whitespace().collect();
+                let Some(dev) = field(&w, "dev") else { continue };
+                if dev == TUN {
+                    continue;
+                }
+                let metric = field(&w, "metric").and_then(|m| m.parse().ok()).unwrap_or(0);
+                if best.as_ref().map_or(true, |b| metric < b.0) {
+                    best = Some((metric, dev.to_string(), field(&w, "via").and_then(|g| g.parse().ok())));
+                }
+            }
+            if best.is_some() {
+                break;
+            }
+        }
+        let (_, name, gateway) = best.context("no internet connection")?;
+        let c = std::ffi::CString::new(name.clone())?;
+        // SAFETY: valid NUL-terminated string.
+        let index = unsafe { libc::if_nametoindex(c.as_ptr()) };
+        if index == 0 {
+            bail!("interface {name} has no index");
+        }
+        Ok(Phys { name, index, gateway })
+    }
+
+    /// Asks the kernel where internet traffic goes now (policy routing
+    /// included, so wg-quick style VPNs show up too).
+    pub(crate) fn check_no_other_vpn() -> Result<()> {
+        let out = run("ip", &["-4", "route", "get", "1.1.1.1"]).unwrap_or_default();
+        let w: Vec<&str> = out.split_whitespace().collect();
+        if let Some(dev) = field(&w, "dev") {
+            if dev != TUN && is_vpn_interface(dev) {
+                bail!("another VPN is already active ({dev}). Turn it off and try again");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod sys {
+    //! rtnetlink: RTM_NEWROUTE / RTM_DELROUTE in the main table, each one
+    //! acknowledged before the next (~13k take a fraction of a second).
+    use std::io;
+    use std::mem::size_of;
+    use std::net::Ipv4Addr;
+
+    use anyhow::Result;
+
+    const RTM_NEWROUTE: u16 = 24;
+    const RTM_DELROUTE: u16 = 25;
+    const NLMSG_ERROR: u16 = 2;
+    const NLM_F_REQUEST: u16 = 0x1;
+    const NLM_F_ACK: u16 = 0x4;
+    const NLM_F_REPLACE: u16 = 0x100;
+    const NLM_F_CREATE: u16 = 0x400;
+    const RT_TABLE_MAIN: u8 = 254;
+    const RTPROT_STATIC: u8 = 4;
+    const RT_SCOPE_UNIVERSE: u8 = 0;
+    const RT_SCOPE_NOWHERE: u8 = 255;
+    const RTN_UNICAST: u8 = 1;
+    const RTA_DST: u16 = 1;
+    const RTA_OIF: u16 = 4;
+    const RTA_GATEWAY: u16 = 5;
+
+    /// struct rtattr with a 4-byte payload.
+    #[repr(C)]
+    struct Attr {
+        len: u16,
+        kind: u16,
+        val: u32,
+    }
+
+    /// struct nlmsghdr + struct rtmsg + destination, gateway, interface.
+    #[repr(C)]
+    pub(super) struct Msg {
+        len: u32,
+        kind: u16,
+        flags: u16,
+        seq: u32,
+        pid: u32,
+        family: u8,
+        dst_len: u8,
+        src_len: u8,
+        tos: u8,
+        table: u8,
+        protocol: u8,
+        scope: u8,
+        rtype: u8,
+        rflags: u32,
+        dst: Attr,
+        gw: Attr,
+        oif: Attr,
+    }
+
+    pub struct Table {
+        fd: libc::c_int,
+        seq: u32,
+    }
+
+    fn attr(kind: u16, val: u32) -> Attr {
+        Attr { len: size_of::<Attr>() as u16, kind, val }
+    }
+
+    impl Table {
+        pub fn open() -> Result<Self> {
+            // SAFETY: plain socket call; the fd is owned by Table and closed on drop.
+            let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::NETLINK_ROUTE) };
+            if fd < 0 {
+                return Err(io::Error::last_os_error().into());
+            }
+            let tv = libc::timeval { tv_sec: 2, tv_usec: 0 };
+            // SAFETY: valid fd and option buffer.
+            unsafe {
+                libc::setsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_RCVTIMEO,
+                    (&tv as *const libc::timeval).cast(),
+                    size_of::<libc::timeval>() as libc::socklen_t,
+                );
+            }
+            Ok(Self { fd, seq: 0 })
+        }
+
+        fn send(&mut self, add: bool, net: Ipv4Addr, prefix: u8, gw: Ipv4Addr, index: u32) -> io::Result<()> {
+            self.seq = self.seq.wrapping_add(1);
+            let m = Msg {
+                len: size_of::<Msg>() as u32,
+                kind: if add { RTM_NEWROUTE } else { RTM_DELROUTE },
+                flags: NLM_F_REQUEST | NLM_F_ACK | if add { NLM_F_CREATE | NLM_F_REPLACE } else { 0 },
+                seq: self.seq,
+                pid: 0,
+                family: libc::AF_INET as u8,
+                dst_len: prefix,
+                src_len: 0,
+                tos: 0,
+                table: RT_TABLE_MAIN,
+                // a delete matches any protocol, scope and type, like `ip route del`
+                protocol: if add { RTPROT_STATIC } else { 0 },
+                scope: if add { RT_SCOPE_UNIVERSE } else { RT_SCOPE_NOWHERE },
+                rtype: if add { RTN_UNICAST } else { 0 },
+                rflags: 0,
+                dst: attr(RTA_DST, u32::from(net).to_be()),
+                gw: attr(RTA_GATEWAY, u32::from(gw).to_be()),
+                oif: attr(RTA_OIF, index),
+            };
+            // SAFETY: sends exactly one message from a valid buffer.
+            let n = unsafe { libc::send(self.fd, (&m as *const Msg).cast(), size_of::<Msg>(), 0) };
+            if n < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut buf = [0u8; 8192];
+            let word = |b: &[u8], at: usize| u32::from_ne_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+            loop {
+                // SAFETY: receives into a buffer we own.
+                let n = unsafe { libc::recv(self.fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+                if n < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                let (n, mut off) = (n as usize, 0usize);
+                while off + 16 <= n {
+                    let len = word(&buf, off) as usize;
+                    if len < 16 || off + len > n {
+                        break;
+                    }
+                    let kind = u16::from_ne_bytes([buf[off + 4], buf[off + 5]]);
+                    if kind == NLMSG_ERROR && word(&buf, off + 8) == self.seq && len >= 20 {
+                        let err = word(&buf, off + 16) as i32;
+                        return if err == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(-err)) };
+                    }
+                    off += (len + 3) & !3;
+                }
+            }
+        }
+
+        pub fn add(&mut self, net: Ipv4Addr, prefix: u8, gw: Ipv4Addr, index: u32) -> Result<()> {
+            // NLM_F_REPLACE: one left over from an earlier session is repointed
+            Ok(self.send(true, net, prefix, gw, index)?)
+        }
+
+        pub fn delete(&mut self, net: Ipv4Addr, prefix: u8, gw: Ipv4Addr, index: u32) -> Result<()> {
+            match self.send(false, net, prefix, gw, index) {
+                Err(e) if e.raw_os_error() == Some(libc::ESRCH) => Ok(()),
+                r => Ok(r?),
+            }
+        }
+    }
+
+    impl Drop for Table {
+        fn drop(&mut self) {
+            // SAFETY: we own the fd.
+            unsafe { libc::close(self.fd) };
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    #[test]
+    fn route_message_layout() {
+        // nlmsghdr 16 + rtmsg 12 + three 8-byte attributes
+        assert_eq!(std::mem::size_of::<super::sys::Msg>(), 52);
     }
 }

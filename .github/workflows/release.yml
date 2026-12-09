@@ -1,7 +1,7 @@
 name: Release
 
 # Push a `v*` tag (matching the version in src-tauri/tauri.conf.json) to build
-# macOS + Windows + Android and publish a GitHub release. Running it manually
+# macOS + Windows + Linux (Arch) + Android and publish a GitHub release. Running it manually
 # (Actions → Release → Run workflow) only builds and uploads the installers
 # as workflow artifacts.
 on:
@@ -191,8 +191,43 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  arch:
+    name: build (arch linux)
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Build tools and libraries
+        run: |
+          pacman -Syu --noconfirm --needed git rust nodejs pnpm webkit2gtk-4.1 gtk3 \
+            libayatana-appindicator polkit iproute2 hicolor-icon-theme
+
+      - uses: actions/checkout@v5
+
+      - name: Tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          [ "v$version" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} != app version v$version" >&2; exit 1; }
+
+      # makepkg refuses to run as root
+      - name: Build the package
+        run: |
+          useradd -m builder
+          chown -R builder: "$GITHUB_WORKSPACE"
+          cd packaging/arch
+          su builder -c "makepkg -f --noconfirm"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp ./*.pkg.tar.zst "$GITHUB_WORKSPACE/out/"
+          ls -la "$GITHUB_WORKSPACE/out"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: prism-arch
+          path: out/*
+          if-no-files-found: error
+
   release:
-    needs: [build, android]
+    needs: [build, arch, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -219,17 +254,20 @@ jobs:
           | macOS · Apple Silicon (M1–M4) | `Prism_*_aarch64.dmg` |
           | macOS · Intel | `Prism_*_x64.dmg` |
           | Windows · x64 | `Prism_*_x64-setup.exe` |
+          | Arch Linux · x86_64 | `prism-vpn-*-x86_64.pkg.tar.zst` |
           | Android 7.0+ | `Prism_*_android.apk` |
 
           > **Приложение пока не подписано сертификатом разработчика.**
           > **macOS:** если система пишет, что приложение повреждено или его нельзя открыть, выполните `xattr -cr /Applications/Prism.app` или разрешите запуск в «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть».
           > **Windows:** в окне SmartScreen нажмите «Подробнее» → «Выполнить в любом случае».
           > **Android:** откройте APK и разрешите установку из этого источника.
+          > **Arch Linux:** `sudo pacman -U prism-vpn-*.pkg.tar.zst`.
           >
           > **Not code-signed yet.**
           > **macOS:** if it says the app is damaged or can't be opened, run `xattr -cr /Applications/Prism.app`, or allow it in System Settings → Privacy & Security → *Open Anyway*.
           > **Windows:** in the SmartScreen prompt, click *More info* → *Run anyway*.
           > **Android:** open the APK and allow installs from that source.
+          > **Arch Linux:** `sudo pacman -U prism-vpn-*.pkg.tar.zst`.
           NOTES
           # GitHub occasionally answers 5xx here: retry, and never leave a
           # half-made release behind between attempts.

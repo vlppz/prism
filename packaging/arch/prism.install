@@ -1,0 +1,17 @@
+# The app installs its root network service itself, once, through a polkit
+# prompt: a copy of prism-helper in /usr/local/lib/prism run by
+# prism-helper.service.
+
+post_upgrade() {
+  # Refresh the installed service to the new helper, so the app doesn't ask
+  # for the password again. (This restarts it: a running connection drops.)
+  local unit=/etc/systemd/system/prism-helper.service uid
+  [ -f "$unit" ] || return 0
+  uid=$(sed -n 's/^ExecStart=.* --uid \([0-9][0-9]*\)$/\1/p' "$unit")
+  [ -n "$uid" ] && /usr/bin/prism-helper install --uid "$uid" || true
+}
+
+pre_remove() {
+  # stops the service, restores DNS, removes its copy and unit
+  /usr/bin/prism-helper uninstall || true
+}

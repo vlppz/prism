@@ -1,17 +1,35 @@
-//! Messages between the app and the macOS root helper, and engine events.
+//! Messages between the app and the root helper (macOS, Linux), and engine events.
 //!
-//! The helper is a launchd daemon listening on a root-owned socket. The app
-//! connects, receives [`HelperMsg::Daemon`], sends [`AppMsg::Start`] with the
-//! `.conf` text, then gets [`HelperMsg::Event`]s. Closing the connection
-//! tears the tunnel down, so a crashed app never leaves routes behind.
+//! The helper is a launchd daemon (a systemd service on Linux) listening on a
+//! root-owned socket. The app connects, receives [`HelperMsg::Daemon`], sends
+//! [`AppMsg::Start`] with the `.conf` text, then gets [`HelperMsg::Event`]s.
+//! Closing the connection tears the tunnel down, so a crashed app never
+//! leaves routes behind.
 
 use serde::{Deserialize, Serialize};
 
-pub const DAEMON_SOCKET: &str = "/var/run/app.prism.vpn.helper.sock";
-pub const DAEMON_DIR: &str = "/Library/PrivilegedHelperTools/app.prism.vpn";
-pub const DAEMON_LABEL: &str = "app.prism.vpn.helper";
-pub const DAEMON_PLIST: &str = "/Library/LaunchDaemons/app.prism.vpn.helper.plist";
-pub const STATE_DIR: &str = "/Library/Application Support/app.prism.vpn.helper";
+#[cfg(not(target_os = "linux"))]
+mod paths {
+    pub const DAEMON_SOCKET: &str = "/var/run/app.prism.vpn.helper.sock";
+    pub const DAEMON_DIR: &str = "/Library/PrivilegedHelperTools/app.prism.vpn";
+    pub const DAEMON_LABEL: &str = "app.prism.vpn.helper";
+    pub const DAEMON_PLIST: &str = "/Library/LaunchDaemons/app.prism.vpn.helper.plist";
+    pub const STATE_DIR: &str = "/Library/Application Support/app.prism.vpn.helper";
+    pub const DAEMON_LOG: &str = "/Library/Logs/prism-helper.log";
+}
+
+/// Linux: a systemd service; `DAEMON_PLIST` is its unit file.
+#[cfg(target_os = "linux")]
+mod paths {
+    pub const DAEMON_SOCKET: &str = "/run/prism-helper.sock";
+    pub const DAEMON_DIR: &str = "/usr/local/lib/prism";
+    pub const DAEMON_LABEL: &str = "prism-helper.service";
+    pub const DAEMON_PLIST: &str = "/etc/systemd/system/prism-helper.service";
+    pub const STATE_DIR: &str = "/var/lib/prism-helper";
+    pub const DAEMON_LOG: &str = "journalctl -u prism-helper";
+}
+
+pub use paths::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

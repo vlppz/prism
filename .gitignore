@@ -5,3 +5,4 @@ src-tauri/gen/schemas/
 src-tauri/binaries/
 src-tauri/resources/*.dll
 .DS_Store
+dist/
