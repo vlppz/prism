@@ -5,7 +5,7 @@
 # (CI builds it the same way in an archlinux container; see release.yml.)
 
 pkgname=prism-vpn
-pkgver=0.1.6
+pkgver=0.1.7
 pkgrel=1
 pkgdesc="One-button WireGuard that gets past DPI"
 arch=('x86_64' 'aarch64')
